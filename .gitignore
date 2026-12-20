@@ -1,0 +1,7 @@
+build/
+*.apk
+*.aab
+*.keystore
+*.jks
+local.properties
+.DS_Store
