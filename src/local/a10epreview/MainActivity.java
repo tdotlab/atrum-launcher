@@ -17,6 +17,7 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -31,6 +32,7 @@ import org.json.JSONException;
 
 public final class MainActivity extends Activity {
     private LinearLayout root, entries;
+    private EditText search;
     private List<AppIndex.Entry> apps = new ArrayList<>();
     private boolean viewingApps=false, editingFavorites=false;
     private String editScreen="";
@@ -40,12 +42,19 @@ public final class MainActivity extends Activity {
     private final int white=Color.rgb(245,245,245), dim=Color.rgb(165,165,165);
     private final BroadcastReceiver packageChanges=new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            loadApps();
-            if(viewingApps) showEntries(currentQuery);
-            else if(editingFavorites && editScreen.equals("edit")) showFavoritesEditor();
-            else if(!editingFavorites) showHome();
+            // An update is a removal and an addition; between the two the app only seems gone.
+            if(intent.getBooleanExtra(Intent.EXTRA_REPLACING,false) && Intent.ACTION_PACKAGE_REMOVED.equals(intent.getAction())) return;
+            refresh();
         }
     };
+    /** Reads the installed apps again, and draws the screen again if they changed. */
+    private void refresh() {
+        if(!loadApps()) return;
+        if(viewingApps) showEntries(currentQuery);
+        else if(!editingFavorites) showHome();
+        else if(editScreen.equals("edit")) showFavoritesEditor();
+        else if(editScreen.equals("sort-favorites")) showSortFavorites();
+    }
 
     private int dp(int n) { return Math.round(getResources().getDisplayMetrics().density*n); }
     private TextView text(String value, int sp, int color) {
@@ -67,6 +76,16 @@ public final class MainActivity extends Activity {
         if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(packageChanges,packages,Context.RECEIVER_EXPORTED);
         else registerReceiver(packageChanges,packages);
         loadApps(); loadFavorites(); loadRecentApps(); showHome();
+        // Turning the phone starts the activity over: go back to where it was.
+        String screen=saved==null ? "" : saved.getString("screen","");
+        if(screen.equals("apps")) { showAllApps(); search.setText(saved.getString("query","")); search.setSelection(search.length()); }
+        else if(screen.equals("edit")) showFavoritesEditor();
+        else if(screen.equals("sort-favorites")) showSortFavorites();
+        else if(screen.equals("sort-apps")) showSortApps();
+    }
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("screen",viewingApps ? "apps" : editingFavorites ? editScreen : ""); out.putString("query",currentQuery);
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -77,8 +96,9 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onDestroy() { unregisterReceiver(packageChanges); super.onDestroy(); }
-    @Override protected void onResume() { super.onResume(); loadApps(); if (viewingApps && entries!=null) showEntries(currentQuery); }
-    private void loadApps() {
+    @Override protected void onResume() { super.onResume(); refresh(); }
+    /** False if nothing changed. */
+    private boolean loadApps() {
         PackageManager pm=getPackageManager();
         Intent query=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         List<AppIndex.Entry> next=new ArrayList<>();
@@ -87,27 +107,32 @@ public final class MainActivity extends Activity {
             String label=String.valueOf(ri.loadLabel(pm));
             next.add(new AppIndex.Entry(label,ri.activityInfo.packageName,ri.activityInfo.name));
         }
-        apps=next;
+        if(AppIndex.same(apps,next)) return false;
+        apps=next; return true;
     }
     private void frame() {
         root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.BLACK);
         root.setPadding(dp(26),dp(28),dp(26),dp(16)); root.setFocusableInTouchMode(true); setContentView(root);
+        // From Android 15 the window runs under the system bars and the keyboard: stay clear of them.
+        if(android.os.Build.VERSION.SDK_INT>=35) root.setOnApplyWindowInsetsListener((v,insets) -> {
+            android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+            v.setPadding(dp(26)+bars.left,dp(28)+bars.top,dp(26)+bars.right,dp(16)+bars.bottom);
+            return insets;
+        });
     }
     private void open(AppIndex.Entry e) {
         Intent intent=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         intent.setComponent(new ComponentName(e.packageName,e.className));
+        // Its own task: in ours, the next press of Home would clear the app away.
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         try {
             startActivity(intent);
-            recentApps.remove(e.packageName); recentApps.add(0,e.packageName);
+            AppIndex.set(apps,recentApps,e,false); recentApps.add(0,e.key());
             JSONArray recent=new JSONArray(); for(String name:recentApps) recent.put(name);
             getPreferences(MODE_PRIVATE).edit().putString("recent_apps",recent.toString()).apply();
         } catch (ActivityNotFoundException | SecurityException error) {
-            Toast.makeText(this,"Unable to open "+e.label,Toast.LENGTH_SHORT).show(); loadApps();
+            Toast.makeText(this,"Unable to open "+e.label,Toast.LENGTH_SHORT).show(); refresh();
         }
-    }
-    private void openPackage(String packageName) {
-        for (AppIndex.Entry e:apps) if(e.packageName.equals(packageName)) { open(e); return; }
-        Toast.makeText(this,"App not available",Toast.LENGTH_SHORT).show();
     }
     private void loadRecentApps() {
         try {
@@ -121,7 +146,7 @@ public final class MainActivity extends Activity {
     private void loadFavorites() {
         String saved=getPreferences(MODE_PRIVATE).getString("favorites",null);
         if(saved==null) {
-            favorites.add("com.termux"); favorites.add("com.cdxlab");
+            favorites.add("com.termux"); favorites.add("com.tenrex");
             favorites.add("com.tailscale.ipn"); favorites.add("com.android.settings");
             return;
         }
@@ -146,12 +171,7 @@ public final class MainActivity extends Activity {
         LinearLayout favoriteRows=new LinearLayout(this); favoriteRows.setOrientation(LinearLayout.VERTICAL);
         favoritesScroll.addView(favoriteRows);
         root.addView(favoritesScroll,new LinearLayout.LayoutParams(-1,0,1));
-        for(String name:favorites) {
-            for(AppIndex.Entry e:apps) if(e.packageName.equals(name)) {
-                String label=e.label;
-                favoriteRows.addView(row(label,() -> open(e))); break;
-            }
-        }
+        for(AppIndex.Entry e:AppIndex.resolve(apps,favorites)) favoriteRows.addView(row(e.label,() -> open(e)));
         TextView edit=row("Edit",this::showFavoritesEditor); edit.setTextColor(dim); edit.setTextSize(16); root.addView(edit);
         TextView all=row("All Apps",this::showAllApps); all.setTextColor(dim); root.addView(all);
     }
@@ -163,16 +183,13 @@ public final class MainActivity extends Activity {
         TextView sortApps=row("Sort apps",this::showSortApps); sortApps.setTextSize(16); sortApps.setTextColor(dim); root.addView(sortApps);
         ScrollView scroll=new ScrollView(this); LinearLayout list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        List<AppIndex.Entry> chosen=AppIndex.resolve(apps,favorites);
         for(AppIndex.Entry e:AppIndex.filter(apps,"")) {
             android.widget.CheckBox check=new android.widget.CheckBox(this);
             check.setText(e.label); check.setTextColor(white); check.setTextSize(18); check.setMinHeight(dp(56));
             check.setButtonTintList(android.content.res.ColorStateList.valueOf(white));
-            check.setChecked(favorites.contains(e.packageName));
-            check.setOnCheckedChangeListener((button,checked) -> {
-                if(checked && !favorites.contains(e.packageName)) favorites.add(e.packageName);
-                else if(!checked) favorites.remove(e.packageName);
-                saveFavorites();
-            });
+            check.setChecked(chosen.contains(e));
+            check.setOnCheckedChangeListener((button,checked) -> { AppIndex.set(apps,favorites,e,checked); saveFavorites(); });
             list.addView(check);
         }
     }
@@ -183,16 +200,16 @@ public final class MainActivity extends Activity {
         root.addView(text("Sort favorites",30,white));
         ScrollView scroll=new ScrollView(this); LinearLayout list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        if(favorites.isEmpty()) { TextView empty=text("No favorites selected",16,dim); empty.setPadding(0,dp(20),0,0); list.addView(empty); }
-        for(int i=0;i<favorites.size();i++) {
-            final int index=i; final String name=favorites.get(i);
-            String label=name; for(AppIndex.Entry e:apps) if(e.packageName.equals(name)) { label=e.label; break; }
+        List<AppIndex.Entry> shown=AppIndex.resolve(apps,favorites);
+        if(shown.isEmpty()) { TextView empty=text("No favorites selected",16,dim); empty.setPadding(0,dp(20),0,0); list.addView(empty); }
+        for(int i=0;i<shown.size();i++) {
+            final AppIndex.Entry app=shown.get(i); String label=app.label;
             LinearLayout line=new LinearLayout(this); line.setGravity(Gravity.CENTER_VERTICAL); line.setMinimumHeight(dp(56));
             TextView title=text(label,18,white); title.setMaxLines(2); line.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-            TextView up=row("Up",() -> { int y=scroll.getScrollY(); AppIndex.move(favorites,index,-1); saveFavorites(); showSortFavorites(y); });
+            TextView up=row("Up",() -> { int y=scroll.getScrollY(); AppIndex.move(apps,favorites,app,-1); saveFavorites(); showSortFavorites(y); });
             up.setTextSize(15); up.setGravity(Gravity.CENTER); up.setMinWidth(dp(48)); up.setContentDescription("Move "+label+" up"); up.setEnabled(i>0); if(i==0) up.setTextColor(dim);
-            TextView down=row("Down",() -> { int y=scroll.getScrollY(); AppIndex.move(favorites,index,1); saveFavorites(); showSortFavorites(y); });
-            down.setTextSize(15); down.setGravity(Gravity.CENTER); down.setMinWidth(dp(56)); down.setContentDescription("Move "+label+" down"); down.setEnabled(i<favorites.size()-1); if(i==favorites.size()-1) down.setTextColor(dim);
+            TextView down=row("Down",() -> { int y=scroll.getScrollY(); AppIndex.move(apps,favorites,app,1); saveFavorites(); showSortFavorites(y); });
+            down.setTextSize(15); down.setGravity(Gravity.CENTER); down.setMinWidth(dp(56)); down.setContentDescription("Move "+label+" down"); down.setEnabled(i<shown.size()-1); if(i==shown.size()-1) down.setTextColor(dim);
             line.addView(up); line.addView(down); list.addView(line);
         }
         scroll.post(() -> scroll.scrollTo(0,position));
@@ -210,7 +227,7 @@ public final class MainActivity extends Activity {
         viewingApps=true; currentQuery=""; frame();
         TextView back=row("Home",this::showHome); back.setTextColor(dim); back.setTextSize(16); root.addView(back);
         TextView title=text("Apps",30,white); root.addView(title);
-        EditText search=new EditText(this); search.setSingleLine(true); search.setTextColor(white); search.setHintTextColor(dim);
+        search=new EditText(this); search.setSingleLine(true); search.setTextColor(white); search.setHintTextColor(dim);
         search.setHint("Tap to search"); search.setTextSize(18); search.setFocusableInTouchMode(true);
         search.setPadding(dp(4),0,dp(4),0); search.setMinHeight(dp(56)); root.addView(search);
         ScrollView scroll=new ScrollView(this); entries=new LinearLayout(this); entries.setOrientation(LinearLayout.VERTICAL);
@@ -232,6 +249,7 @@ public final class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if(editingFavorites && !editScreen.equals("edit")) { showFavoritesEditor(); return; }
         if(viewingApps || editingFavorites) { ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0); showHome(); }
-        else super.onBackPressed();
+        // As the home app there is nothing behind it: leaving would only start it over.
+        else if(!getIntent().hasCategory(Intent.CATEGORY_HOME)) super.onBackPressed();
     }
 }
