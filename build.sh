@@ -4,8 +4,10 @@ set -eu
 SDK="$ANDROID_SDK_ROOT"; BT="$SDK/build-tools/35.0.0"; JAR="$SDK/platforms/android-35/android.jar"
 BASE=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 OUT="$BASE/build"
+# From nothing each time: classes that are gone from the source must not end up in the APK.
+rm -rf "$OUT/classes" "$OUT/dex" "$OUT/testclasses" "$OUT/unsigned.apk" "$OUT/aligned.apk"
 mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/testclasses"
-javac -source 8 -target 8 -d "$OUT/testclasses" "$BASE/src/local/a10epreview/AppIndex.java" "$BASE/test/local/a10epreview/AppIndexTest.java"
+javac --release 8 -d "$OUT/testclasses" "$BASE/src/local/a10epreview/AppIndex.java" "$BASE/test/local/a10epreview/AppIndexTest.java"
 java -cp "$OUT/testclasses" local.a10epreview.AppIndexTest
 javac --release 8 -classpath "$JAR" -d "$OUT/classes" "$BASE/src/local/a10epreview/AppIndex.java" "$BASE/src/local/a10epreview/MainActivity.java"
 "$BT/d8" --min-api 24 --lib "$JAR" --output "$OUT/dex" "$OUT/classes/local/a10epreview/"*.class
