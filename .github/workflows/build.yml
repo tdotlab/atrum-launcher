@@ -1,0 +1,22 @@
+# Runs the tests and build.sh on every pull request and on main. The APK is signed with a key
+# made for that run, so it is kept only as a check that it builds: it cannot update an
+# installed copy (see README).
+name: Build
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          export JAVA_HOME=$JAVA_HOME_21_X64 PATH=$JAVA_HOME_21_X64/bin:$PATH
+          ANDROID_SDK_ROOT=$ANDROID_HOME ./build.sh
+      - name: Screen tests
+        run: JAVA_HOME=$JAVA_HOME_21_X64 gradle -p test/screen --console=plain test

@@ -9,9 +9,10 @@ The existing app is still called **Home preview** on the device and uses the pac
 - A black home screen with editable, reorderable favorites.
 - An app list with search and alphabetical or recently-used sorting. Recents count apps opened through the launcher.
 - Refreshes its app index when apps change or the launcher resumes.
+- Each icon is its own favorite, also when one app has several.
 - No network permission or background service is declared in the app manifest.
 
-The initial favorite list includes Termux, Codex Lab, Tailscale and Settings when available; you can change it through Edit. This is prototype behavior, not a recommendation for every phone.
+The initial favorite list includes Termux, Tenrex, Tailscale and Settings when available; you can change it through Edit. This is prototype behavior, not a recommendation for every phone.
 
 ## Build
 
@@ -22,6 +23,8 @@ The current shell build script requires a JDK, `zip`, Android SDK platform 35 an
 ```
 
 The script runs the small Java `AppIndexTest`, builds and signs `build/home-preview.apk` with a local debug key, then verifies its signature. Set `A10E_DEBUG_KEYSTORE` to choose the debug keystore path; otherwise it uses `~/.cache/a10e-android-build/preview-debug.keystore`. Never commit a keystore. A build signed with a different key cannot update an existing installation signed with the original key; uninstalling the existing app can remove its preferences. Keep another launcher installed as a fallback.
+
+`gradle -p test/screen test` runs the screens themselves on a simulated Android; it needs only a JDK 21 and Gradle. Both run on GitHub for every pull request.
 
 The minimum Android version declared is API 24 (Android 7.0). Device compatibility beyond the original A10e testing has not been established.
 
